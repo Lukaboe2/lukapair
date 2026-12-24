@@ -43,7 +43,7 @@ router.get('/session', async (req, res) => {
                 auth: state,
                 printQRInTerminal: false,
                 logger: pino({ level: "silent" }),
-                browser: Browsers.ubuntu("Chrome"),
+                browser: Browsers.macOS("Safari"),
                 connectTimeoutMs: 60000,
                 keepAliveIntervalMs: 30000
             });
