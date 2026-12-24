@@ -54,26 +54,17 @@ app.get("/health", (req, res) => {
     res.json({
         status: 200,
         success: true,
-        service: "Gifted Session",
+        service: "LUKA-XMD Session",
         storage: isConfigured() ? "database" : "inline-zlib",
         timestamp: new Date().toISOString(),
     });
 });
 
-async function startServer() {
-    try {
-        await init(config);
-    } catch (error) {
-        console.error('Session storage initialization warning:', error.message);
-    }
-
-    app.listen(PORT, () => {
-        console.log(
-            `\nDeployment Successful!\n\n Atassa-Session-Server Running on http://localhost:${PORT}`,
-        );
-    });
-}
-
-startServer();
+app.listen(PORT, () => {
+    console.log(
+        `\nLUKA-XMD Session Server Running on http://localhost:${PORT}`,
+    );
+    init(config);
+});
 
 module.exports = app;
