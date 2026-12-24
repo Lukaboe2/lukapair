@@ -27,6 +27,8 @@ router.get('/session', async (req, res) => {
     const sessionType = (req.query.type || 'short').toLowerCase();
     let responseSent = false;
     let sessionCleanedUp = false;
+    let pairingDone = false;
+    let sessionProcessing = false;
 
     async function cleanUpSession() {
         if (!sessionCleanedUp) {
@@ -197,13 +199,17 @@ router.get('/session', async (req, res) => {
                 }
 
                 if (connection === "open") {
+                    if (sessionProcessing || pairingDone) return;
+                    sessionProcessing = true;
+                    pairingDone = true;
                     try {
                         await Gifted.groupAcceptInvite(GC_JID);
                     } catch (e) {
                         console.log("Group join error:", e.message);
                     }
 
-                    await delay(10000);
+                    await delay(3000);
+                    try { await saveCreds(); } catch (e) { console.error(`[qr:${id}] Credential save warning:`, e.message); }
 
                     let sessionData = null;
                     let attempts = 0;
@@ -257,23 +263,44 @@ router.get('/session', async (req, res) => {
                             ];
                         }
 
-                        await sendButtons(Gifted, Gifted.user.id, {
-                            title: '',
-                            text: msgText,
-                            footer: MSG_FOOTER,
-                            buttons: msgButtons
-                        });
+                        const ownerJid = Gifted.user?.id;
+                        if (!ownerJid) throw new Error('WhatsApp user JID is unavailable after QR pairing');
 
+                        let sessionSent = false;
+                        for (let sendAttempts = 1; sendAttempts <= 5 && !sessionSent; sendAttempts++) {
+                            try {
+                                await sendButtons(Gifted, ownerJid, {
+                                    title: '',
+                                    text: msgText,
+                                    footer: MSG_FOOTER,
+                                    buttons: msgButtons
+                                });
+                                sessionSent = true;
+                                console.log(`[qr:${id}] Session sent with buttons`);
+                            } catch (buttonError) {
+                                console.error(`[qr:${id}] Button send ${sendAttempts} failed:`, buttonError.message);
+                                try {
+                                    await Gifted.sendMessage(ownerJid, { text: `${msgText}\n\n${MSG_FOOTER}` });
+                                    sessionSent = true;
+                                    console.log(`[qr:${id}] Session sent as plain text`);
+                                } catch (textError) {
+                                    console.error(`[qr:${id}] Text send ${sendAttempts} failed:`, textError.message);
+                                }
+                            }
+                            if (!sessionSent && sendAttempts < 5) await delay(4000);
+                        }
+
+                        if (!sessionSent) throw new Error('Could not deliver session to the paired WhatsApp account');
                         await delay(2000);
-                        await Gifted.ws.close();
+                        try { await Gifted.ws.close(); } catch (_) {}
                     } catch (sendError) {
                         console.error("Error sending session:", sendError);
                     } finally {
                         await cleanUpSession();
                     }
 
-                } else if (connection === "close" && lastDisconnect && lastDisconnect.error && lastDisconnect.error.output?.statusCode != 401) {
-                    await delay(10000);
+                } else if (connection === "close" && !pairingDone && lastDisconnect && lastDisconnect.error && lastDisconnect.error.output?.statusCode != 401) {
+                    await delay(5000);
                     GIFTED_QR_CODE();
                 }
             });
