@@ -60,11 +60,20 @@ app.get("/health", (req, res) => {
     });
 });
 
-app.listen(PORT, () => {
-    console.log(
-        `\nDeployment Successful!\n\n Atassa-Session-Server Running on http://localhost:${PORT}`,
-    );
-    init(config);
-});
+async function startServer() {
+    try {
+        await init(config);
+    } catch (error) {
+        console.error('Session storage initialization warning:', error.message);
+    }
+
+    app.listen(PORT, () => {
+        console.log(
+            `\nDeployment Successful!\n\n Atassa-Session-Server Running on http://localhost:${PORT}`,
+        );
+    });
+}
+
+startServer();
 
 module.exports = app;
