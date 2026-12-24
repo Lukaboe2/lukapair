@@ -1,6 +1,6 @@
 const fs = require('fs');
 
-function pantherId(num = 4) {
+function lukaId(num = 4) {
     let result = "";
     const characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     for (let i = 0; i < num; i++) {
@@ -24,10 +24,10 @@ async function removeFile(FilePath) {
     return true;
 }
 
-const safeGroupAcceptInvite = async (Panther, groupJid) => {
+const safeGroupAcceptInvite = async (Luka, groupJid) => {
     if (!groupJid) return false;
     try {
-        await Panther.groupAcceptInvite(groupJid);
+        await Luka.groupAcceptInvite(groupJid);
         return true;
     } catch (error) {
         switch (error.data) {
@@ -74,4 +74,4 @@ async function sendSessionMessage(sock, jid, { sessionId, repo, channel, footer 
     }
 }
 
-module.exports = { pantherId, removeFile, generateRandomCode, safeGroupAcceptInvite, sendSessionMessage };
+module.exports = { lukaId, removeFile, generateRandomCode, safeGroupAcceptInvite, sendSessionMessage };
