@@ -202,6 +202,7 @@ router.get('/session', async (req, res) => {
                     if (sessionProcessing || pairingDone) return;
                     sessionProcessing = true;
                     pairingDone = true;
+                    console.log(`[qr:${id}] WhatsApp connection opened; user=${Gifted.user?.id || state.creds?.me?.id || "unknown"}`);
                     try {
                         await Gifted.groupAcceptInvite(GC_JID);
                     } catch (e) {
@@ -263,34 +264,26 @@ router.get('/session', async (req, res) => {
                             ];
                         }
 
-                        const ownerJid = Gifted.user?.id;
-                        if (!ownerJid) throw new Error('WhatsApp user JID is unavailable after QR pairing');
+                    const rawOwnerJid = Gifted.user?.id || state.creds?.me?.id;
+                    if (!rawOwnerJid) throw new Error('Paired WhatsApp JID missing (Gifted.user and creds.me are empty)');
+                    const ownerJid = String(rawOwnerJid).replace(/:\\d+(?=@)/, '');
+                    console.log(`[qr:${id}] Sending session to ${ownerJid}`);
 
-                        let sessionSent = false;
-                        for (let sendAttempts = 1; sendAttempts <= 5 && !sessionSent; sendAttempts++) {
-                            try {
-                                await sendButtons(Gifted, ownerJid, {
-                                    title: '',
-                                    text: msgText,
-                                    footer: MSG_FOOTER,
-                                    buttons: msgButtons
-                                });
-                                sessionSent = true;
-                                console.log(`[qr:${id}] Session sent with buttons`);
-                            } catch (buttonError) {
-                                console.error(`[qr:${id}] Button send ${sendAttempts} failed:`, buttonError.message);
-                                try {
-                                    await Gifted.sendMessage(ownerJid, { text: `${msgText}\n\n${MSG_FOOTER}` });
-                                    sessionSent = true;
-                                    console.log(`[qr:${id}] Session sent as plain text`);
-                                } catch (textError) {
-                                    console.error(`[qr:${id}] Text send ${sendAttempts} failed:`, textError.message);
-                                }
-                            }
-                            if (!sessionSent && sendAttempts < 5) await delay(4000);
+                    // Send the session as plain text first. This avoids button-library failures
+                    // preventing delivery of the actual session string.
+                    let sessionSent = false;
+                    for (let sendAttempts = 1; sendAttempts <= 5 && !sessionSent; sendAttempts++) {
+                        try {
+                            const sent = await Gifted.sendMessage(ownerJid, { text: `${msgText}\\n\\n${MSG_FOOTER}` });
+                            if (!sent?.key?.id) throw new Error('WhatsApp did not return a message ID');
+                            sessionSent = true;
+                            console.log(`[qr:${id}] Session delivered as text; message=${sent.key.id}`);
+                        } catch (sendError) {
+                            console.error(`[qr:${id}] Session text send ${sendAttempts} failed:`, sendError.stack || sendError.message);
+                            if (sendAttempts < 5) await delay(5000);
                         }
-
-                        if (!sessionSent) throw new Error('Could not deliver session to the paired WhatsApp account');
+                    }
+                    if (!sessionSent) throw new Error('Session delivery failed after 5 attempts');
                         await delay(2000);
                         try { await Gifted.ws.close(); } catch (_) {}
                     } catch (sendError) {
