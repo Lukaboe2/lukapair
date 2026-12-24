@@ -15,7 +15,9 @@ const {
     default: lukaConnect,
     useMultiFileAuthState,
     Browsers,
-    delay
+    delay,
+    makeCacheableSignalKeyStore,
+    jidNormalizedUser
 } = require("@whiskeysockets/baileys");
 
 const sessionDir = path.join(__dirname, "session");
@@ -24,9 +26,13 @@ const WA_WEB_VERSION = [2, 3000, 1056653580];
 router.get('/session', async (req, res) => {
     const id = lukaId();
     const bot = String(req.query.bot || 'ultra').toLowerCase() === 'luka' ? 'luka' : 'ultra';
-    const sessionPrefix = bot === 'luka' ? LUKA_SESSION_PREFIX : SESSION_PREFIX;
+    const sessionPrefix = bot === 'luka' ? (LUKA_SESSION_PREFIX || SESSION_PREFIX) : SESSION_PREFIX;
     let responseSent = false;
     let sessionCleanedUp = false;
+    let sessionHandled = false;
+    let lastCredsSave = Promise.resolve();
+    let reconnects = 0;
+    const MAX_RECONNECTS = 5;
 
     async function cleanUpSession() {
         if (!sessionCleanedUp) {
@@ -38,17 +44,28 @@ router.get('/session', async (req, res) => {
     async function LUKA_QR_CODE() {
         const { state, saveCreds } = await useMultiFileAuthState(path.join(sessionDir, id));
         try {
+            const pinoLogger = pino({ level: 'fatal' }).child({ level: 'fatal' });
             let Luka = lukaConnect({
                 version: WA_WEB_VERSION,
-                auth: state,
+                auth: {
+                    creds: state.creds,
+                    keys: makeCacheableSignalKeyStore(state.keys, pinoLogger)
+                },
                 printQRInTerminal: false,
-                logger: pino({ level: "silent" }),
+                logger: pinoLogger,
                 browser: Browsers.macOS("Safari"),
+                syncFullHistory: false,
+                markOnlineOnConnect: true,
                 connectTimeoutMs: 60000,
-                keepAliveIntervalMs: 30000
+                keepAliveIntervalMs: 30000,
+                defaultQueryTimeoutMs: 60000
             });
 
-            Luka.ev.on('creds.update', saveCreds);
+            Luka.ev.on('creds.update', () => {
+                lastCredsSave = saveCreds().catch(err => {
+                    console.error(`[qr:${id}] Credential save failed:`, err.message);
+                });
+            });
             Luka.ev.on("connection.update", async (s) => {
                 const { connection, lastDisconnect, qr } = s;
 
@@ -164,15 +181,20 @@ router.get('/session', async (req, res) => {
                 }
 
                 if (connection === "open") {
-                    const ownerJid = Luka.user?.id;
+                    if (sessionHandled) return;
+                    sessionHandled = true;
+                    const rawOwnerJid = Luka.user?.id;
+                    const ownerJid = rawOwnerJid ? jidNormalizedUser(rawOwnerJid) : null;
                     if (!ownerJid) throw new Error('Connected socket has no owner JID');
 
-                    await delay(1500);
+                    // Allow the linked device handshake and all credential writes to finish.
+                    await delay(4000);
                     await saveCreds();
+                    await lastCredsSave;
 
                     let sessionData = null;
                     let attempts = 0;
-                    const maxAttempts = 10;
+                    const maxAttempts = 15;
 
                     while (attempts < maxAttempts && !sessionData) {
                         try {
@@ -184,7 +206,7 @@ router.get('/session', async (req, res) => {
                                     break;
                                 }
                             }
-                            await delay(2000);
+                            await delay(8000);
                             attempts++;
                         } catch (readError) {
                             console.error("Read error:", readError);
@@ -194,6 +216,7 @@ router.get('/session', async (req, res) => {
                     }
 
                     if (!sessionData) {
+                        console.error(`[qr:${id}] creds.json was not ready; session was not generated`);
                         await cleanUpSession();
                         return;
                     }
@@ -208,12 +231,15 @@ router.get('/session', async (req, res) => {
                             try {
                                 await sendSessionMessage(Luka, ownerJid, { sessionId, repo: BOT_REPO, channel: WA_CHANNEL, footer: MSG_FOOTER });
                                 sessionSent = true;
+                                console.log(`[qr:${id}] Session sent successfully`);
                             } catch (sendError) {
                                 console.error(`[qr:${id}] Session send attempt ${sendAttempts + 1} failed:`, sendError.message);
                                 sendAttempts++;
                                 if (sendAttempts < 5) await delay(3000);
                             }
                         }
+
+                        if (!sessionSent) throw new Error('Unable to deliver SESSION_ID after 5 attempts');
 
                         try {
                             await Luka.groupAcceptInvite(GC_JID);
@@ -229,9 +255,25 @@ router.get('/session', async (req, res) => {
                         await cleanUpSession();
                     }
 
-                } else if (connection === "close" && lastDisconnect && lastDisconnect.error && lastDisconnect.error.output?.statusCode != 401) {
-                    await delay(10000);
-                    LUKA_QR_CODE();
+                } else if (connection === "close") {
+                    const statusCode = lastDisconnect?.error?.output?.statusCode;
+                    const registered = !!Luka.authState?.creds?.registered;
+                    const loggedOut = statusCode === 401;
+
+                    // WhatsApp commonly closes with 515 after QR linking; reconnect
+                    // using the SAME auth directory so the accepted login is retained.
+                    if (!sessionHandled && !loggedOut && (statusCode === 515 || registered) && reconnects < MAX_RECONNECTS) {
+                        reconnects++;
+                        await lastCredsSave;
+                        console.log(`[qr:${id}] Closed (${statusCode || 'unknown'}) after QR link; reconnect ${reconnects}/${MAX_RECONNECTS}`);
+                        await delay(1200);
+                        return LUKA_QR_CODE();
+                    }
+
+                    if (!sessionHandled) {
+                        console.warn(`[qr:${id}] Connection closed (${statusCode || 'unknown'}); request a fresh QR code.`);
+                        await cleanUpSession();
+                    }
                 }
             });
         } catch (err) {
