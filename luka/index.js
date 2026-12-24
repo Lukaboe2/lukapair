@@ -1,6 +1,6 @@
 const fs = require('fs');
 
-function giftedId(num = 4) {
+function pantherId(num = 4) {
     let result = "";
     const characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     for (let i = 0; i < num; i++) {
@@ -24,10 +24,10 @@ async function removeFile(FilePath) {
     return true;
 }
 
-const safeGroupAcceptInvite = async (Gifted, groupJid) => {
+const safeGroupAcceptInvite = async (Panther, groupJid) => {
     if (!groupJid) return false;
     try {
-        await Gifted.groupAcceptInvite(groupJid);
+        await Panther.groupAcceptInvite(groupJid);
         return true;
     } catch (error) {
         switch (error.data) {
@@ -40,4 +40,38 @@ const safeGroupAcceptInvite = async (Gifted, groupJid) => {
     }
 };
 
-module.exports = { giftedId, removeFile, generateRandomCode, safeGroupAcceptInvite };
+// Send the session and connection details together in one branded WhatsApp message.
+// The native copy button lets the user copy the complete session ID.
+async function sendSessionMessage(sock, jid, { sessionId, repo, channel, footer }) {
+    const body = `SESSION ID ✅\n\n${sessionId}`;
+    const copyButton = {
+        name: 'cta_copy',
+        buttonParamsJson: JSON.stringify({
+            display_text: 'Copy Session',
+            copy_code: sessionId
+        })
+    };
+    const urlButton = (text, link) => ({
+        name: 'cta_url',
+        buttonParamsJson: JSON.stringify({
+            display_text: text,
+            url: link,
+            merchant_url: link
+        })
+    });
+    const buttons = [copyButton];
+    if (repo) buttons.push(urlButton('Visit Bot Repo', repo));
+    if (channel) buttons.push(urlButton('Join WaChannel', channel));
+
+    try {
+        const { sendButtons } = require('gifted-btns');
+        await sendButtons(sock, jid, { text: body, footer: footer || 'POWERED BY LUKABRAND', buttons });
+    } catch (err) {
+        console.error('Branded session buttons failed, sending session as text:', err.message);
+        const links = [repo && `Visit Bot Repo: ${repo}`, channel && `Join WaChannel: ${channel}`]
+            .filter(Boolean).join('\n');
+        await sock.sendMessage(jid, { text: `${body}${links ? `\n\n${links}` : ''}\n\n${footer || 'POWERED BY LUKABRAND'}` });
+    }
+}
+
+module.exports = { pantherId, removeFile, generateRandomCode, safeGroupAcceptInvite, sendSessionMessage };
