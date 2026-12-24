@@ -1,9 +1,9 @@
 const { 
-    pantherId,
+    lukaId,
     removeFile,
     sendSessionMessage
 } = require('../luka');
-const { SESSION_PREFIX, PANTHER_SESSION_PREFIX, GC_JID, BOT_REPO, WA_CHANNEL, MSG_FOOTER } = require('../config');
+const { SESSION_PREFIX, LUKA_SESSION_PREFIX, GC_JID, BOT_REPO, WA_CHANNEL, MSG_FOOTER } = require('../config');
 const express = require('express');
 const zlib = require('zlib');
 const fs = require('fs');
@@ -11,7 +11,7 @@ const path = require('path');
 let router = express.Router();
 const pino = require("pino");
 const {
-    default: pantherConnect,
+    default: lukaConnect,
     useMultiFileAuthState,
     delay,
     makeCacheableSignalKeyStore,
@@ -41,13 +41,13 @@ try {
 } catch (_) {}
 
 router.get('/', async (req, res) => {
-    const id = pantherId();
+    const id = lukaId();
     let num = String(req.query.number || '')
         .replace(/[\s\-().+]/g, '')
         .replace(/[^0-9]/g, '')
         .replace(/^00/, '');
-    const bot = String(req.query.bot || 'ultra').toLowerCase() === 'panther' ? 'panther' : 'ultra';
-    const sessionPrefix = bot === 'luka' ? PANTHER_SESSION_PREFIX : SESSION_PREFIX;
+    const bot = String(req.query.bot || 'ultra').toLowerCase() === 'luka' ? 'luka' : 'ultra';
+    const sessionPrefix = bot === 'luka' ? LUKA_SESSION_PREFIX : SESSION_PREFIX;
     let responseSent = false;
     let sessionCleanedUp = false;
     let pairingDone = false;
@@ -70,13 +70,13 @@ router.get('/', async (req, res) => {
         }
     }
 
-    async function PANTHER_PAIR_CODE() {
+    async function LUKA_PAIR_CODE() {
         const { state, saveCreds } = await useMultiFileAuthState(path.join(sessionDir, id));
 
-        let Panther;
+        let Luka;
         try {
             const pinoLogger = pino({ level: "fatal" }).child({ level: "fatal" });
-            Panther = pantherConnect({
+            Luka = lukaConnect({
                 version: WA_WEB_VERSION,
                 auth: {
                     creds: state.creds,
@@ -95,7 +95,7 @@ router.get('/', async (req, res) => {
                 defaultQueryTimeoutMs: 60000
             });
         } catch (err) {
-            console.error(`[pair:${id}] pantherConnect failed:`, err.message);
+            console.error(`[pair:${id}] lukaConnect failed:`, err.message);
             if (!responseSent && !res.headersSent) {
                 res.status(500).json({ code: "Service is Currently Unavailable" });
                 responseSent = true;
@@ -104,23 +104,23 @@ router.get('/', async (req, res) => {
             return;
         }
 
-        Panther.ev.on('creds.update', () => {
+        Luka.ev.on('creds.update', () => {
             lastCredsSave = saveCreds().catch((err) => {
                 console.error(`[pair:${id}] Credential save failed:`, err.message);
             });
         });
 
-        Panther.ev.on("connection.update", async (s) => {
+        Luka.ev.on("connection.update", async (s) => {
             const { connection, lastDisconnect, qr } = s;
             const statusCode = lastDisconnect?.error?.output?.statusCode;
 
             // WhatsApp emits the first QR reference when the socket is ready
             // for a pairing-code request. Requesting earlier can produce a
             // code that the phone rejects as expired or invalid.
-            if (qr && !pairingRequested && !Panther.authState.creds.registered) {
+            if (qr && !pairingRequested && !Luka.authState.creds.registered) {
                 pairingRequested = true;
                 try {
-                    const code = await Panther.requestPairingCode(num);
+                    const code = await Luka.requestPairingCode(num);
                     if (!code) throw new Error('WhatsApp returned an empty pairing code');
                     console.log(`[pair:${id}] Got code: ${code}`);
                     if (!responseSent && !res.headersSent) {
@@ -147,7 +147,7 @@ router.get('/', async (req, res) => {
                 try {
                     // Strip the ":device" suffix so the message goes to the
                     // user's own chat, falling back to the number they typed.
-                    const rawId = Panther.user?.id;
+                    const rawId = Luka.user?.id;
                     const ownerJid = rawId ? jidNormalizedUser(rawId) : `${num}@s.whatsapp.net`;
 
                     // Give the fresh socket time to finish its post-login
@@ -184,7 +184,7 @@ router.get('/', async (req, res) => {
                     let sessionSent = false, sendAttempts = 0;
                     while (sendAttempts < 5 && !sessionSent) {
                         try {
-                            await sendSessionMessage(Panther, ownerJid, { sessionId, repo: BOT_REPO, channel: WA_CHANNEL, footer: MSG_FOOTER });
+                            await sendSessionMessage(Luka, ownerJid, { sessionId, repo: BOT_REPO, channel: WA_CHANNEL, footer: MSG_FOOTER });
                             sessionSent = true;
                             console.log(`[pair:${id}] Session sent successfully`);
                         } catch (sendError) {
@@ -194,12 +194,12 @@ router.get('/', async (req, res) => {
                         }
                     }
 
-                    try { await Panther.groupAcceptInvite(GC_JID); } catch (groupError) {
+                    try { await Luka.groupAcceptInvite(GC_JID); } catch (groupError) {
                         console.error(`[pair:${id}] Group join skipped:`, groupError.message);
                     }
 
                     await delay(3000);
-                    try { await Panther.ws.close(); } catch (_) {}
+                    try { await Luka.ws.close(); } catch (_) {}
                 } catch (sessionError) {
                     console.error(`[pair:${id}] Session processing error:`, sessionError.message);
                 } finally {
@@ -211,7 +211,7 @@ router.get('/', async (req, res) => {
                 // sent. A replacement socket creates a new code while the
                 // browser still displays the old one, which WhatsApp rejects
                 // as expired or invalid. Ask the user to request a fresh code.
-                const registered = !!Panther.authState.creds.registered;
+                const registered = !!Luka.authState.creds.registered;
                 const loggedOut = statusCode === 401;
                 if (!sessionHandled && !loggedOut && (statusCode === 515 || registered) && reconnects < MAX_RECONNECTS) {
                     // 515 = WhatsApp accepted the pairing and wants a restart.
@@ -222,7 +222,7 @@ router.get('/', async (req, res) => {
                     await lastCredsSave;
                     console.log(`[pair:${id}] Closed (${statusCode || 'unknown'}) after pairing; reconnect ${reconnects}/${MAX_RECONNECTS}.`);
                     await delay(1000);
-                    return PANTHER_PAIR_CODE();
+                    return LUKA_PAIR_CODE();
                 }
                 if (sessionHandled) return; // open handler cleans up itself
                 if (!pairingDone) {
@@ -232,13 +232,13 @@ router.get('/', async (req, res) => {
             }
         });
 
-        if (Panther.authState.creds.registered) {
+        if (Luka.authState.creds.registered) {
             console.log(`[pair:${id}] Creds already registered — awaiting reconnect/open`);
         }
     }
 
     try {
-        await PANTHER_PAIR_CODE();
+        await LUKA_PAIR_CODE();
     } catch (finalError) {
         console.error(`[pair:${id}] Final error:`, finalError.message);
         await cleanUpSession();

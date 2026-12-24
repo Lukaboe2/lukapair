@@ -1,9 +1,9 @@
 const { 
-    pantherId,
+    lukaId,
     removeFile,
     sendSessionMessage
 } = require('../luka');
-const { SESSION_PREFIX, PANTHER_SESSION_PREFIX, GC_JID, BOT_REPO, WA_CHANNEL, MSG_FOOTER } = require('../config');
+const { SESSION_PREFIX, LUKA_SESSION_PREFIX, GC_JID, BOT_REPO, WA_CHANNEL, MSG_FOOTER } = require('../config');
 const QRCode = require('qrcode');
 const zlib = require('zlib');
 const express = require('express');
@@ -12,7 +12,7 @@ const fs = require('fs');
 let router = express.Router();
 const pino = require("pino");
 const {
-    default: pantherConnect,
+    default: lukaConnect,
     useMultiFileAuthState,
     Browsers,
     delay
@@ -22,9 +22,9 @@ const sessionDir = path.join(__dirname, "session");
 const WA_WEB_VERSION = [2, 3000, 1056653580];
 
 router.get('/session', async (req, res) => {
-    const id = pantherId();
-    const bot = String(req.query.bot || 'ultra').toLowerCase() === 'panther' ? 'panther' : 'ultra';
-    const sessionPrefix = bot === 'luka' ? PANTHER_SESSION_PREFIX : SESSION_PREFIX;
+    const id = lukaId();
+    const bot = String(req.query.bot || 'ultra').toLowerCase() === 'luka' ? 'luka' : 'ultra';
+    const sessionPrefix = bot === 'luka' ? LUKA_SESSION_PREFIX : SESSION_PREFIX;
     let responseSent = false;
     let sessionCleanedUp = false;
 
@@ -35,10 +35,10 @@ router.get('/session', async (req, res) => {
         }
     }
 
-    async function PANTHER_QR_CODE() {
+    async function LUKA_QR_CODE() {
         const { state, saveCreds } = await useMultiFileAuthState(path.join(sessionDir, id));
         try {
-            let Panther = pantherConnect({
+            let Luka = lukaConnect({
                 version: WA_WEB_VERSION,
                 auth: state,
                 printQRInTerminal: false,
@@ -48,8 +48,8 @@ router.get('/session', async (req, res) => {
                 keepAliveIntervalMs: 30000
             });
 
-            Panther.ev.on('creds.update', saveCreds);
-            Panther.ev.on("connection.update", async (s) => {
+            Luka.ev.on('creds.update', saveCreds);
+            Luka.ev.on("connection.update", async (s) => {
                 const { connection, lastDisconnect, qr } = s;
 
                 if (qr && !responseSent) {
@@ -164,7 +164,7 @@ router.get('/session', async (req, res) => {
                 }
 
                 if (connection === "open") {
-                    const ownerJid = Panther.user?.id;
+                    const ownerJid = Luka.user?.id;
                     if (!ownerJid) throw new Error('Connected socket has no owner JID');
 
                     await delay(1500);
@@ -206,7 +206,7 @@ router.get('/session', async (req, res) => {
 
                         while (sendAttempts < 5 && !sessionSent) {
                             try {
-                                await sendSessionMessage(Panther, ownerJid, { sessionId, repo: BOT_REPO, channel: WA_CHANNEL, footer: MSG_FOOTER });
+                                await sendSessionMessage(Luka, ownerJid, { sessionId, repo: BOT_REPO, channel: WA_CHANNEL, footer: MSG_FOOTER });
                                 sessionSent = true;
                             } catch (sendError) {
                                 console.error(`[qr:${id}] Session send attempt ${sendAttempts + 1} failed:`, sendError.message);
@@ -216,13 +216,13 @@ router.get('/session', async (req, res) => {
                         }
 
                         try {
-                            await Panther.groupAcceptInvite(GC_JID);
+                            await Luka.groupAcceptInvite(GC_JID);
                         } catch (groupError) {
                             console.error(`[qr:${id}] Group join skipped:`, groupError.message);
                         }
 
                         await delay(2000);
-                        await Panther.ws.close();
+                        await Luka.ws.close();
                     } catch (sendError) {
                         console.error("Error sending session:", sendError);
                     } finally {
@@ -231,7 +231,7 @@ router.get('/session', async (req, res) => {
 
                 } else if (connection === "close" && lastDisconnect && lastDisconnect.error && lastDisconnect.error.output?.statusCode != 401) {
                     await delay(10000);
-                    PANTHER_QR_CODE();
+                    LUKA_QR_CODE();
                 }
             });
         } catch (err) {
@@ -245,7 +245,7 @@ router.get('/session', async (req, res) => {
     }
 
     try {
-        await PANTHER_QR_CODE();
+        await LUKA_QR_CODE();
     } catch (finalError) {
         console.error("Final error:", finalError);
         await cleanUpSession();
